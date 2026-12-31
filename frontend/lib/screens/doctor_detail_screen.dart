@@ -3,9 +3,11 @@ import 'package:provider/provider.dart';
 
 import '../models/doctor.dart';
 import '../models/time_slot.dart';
+import '../providers/auth_provider.dart';
 import '../providers/doctor_detail_provider.dart';
 import '../providers/doctor_provider.dart';
 import '../services/api_client.dart';
+import '../widgets/auth_bottom_sheet.dart';
 import '../widgets/booking_bottom_sheet.dart';
 import '../widgets/state_views.dart';
 
@@ -38,6 +40,19 @@ class _DoctorDetailView extends StatelessWidget {
     Doctor doctor,
     TimeSlot slot,
   ) async {
+    final auth = context.read<AuthProvider>();
+    if (!auth.isAuthenticated) {
+      final signedIn = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (_) => const AuthBottomSheet(
+          subtitle: 'Sign in or create a patient account to book this slot.',
+        ),
+      );
+      if (signedIn != true || !context.mounted) return;
+    }
+
     final detailProvider = context.read<DoctorDetailProvider>();
     final booked = await showModalBottomSheet<bool>(
       context: context,

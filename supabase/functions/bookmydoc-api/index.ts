@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 const DAILY_SLOTS = ["10:00", "10:30", "14:00", "14:30"];
 const HORIZON_DAYS = 3;
@@ -19,6 +19,17 @@ const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, apikey",
   "Access-Control-Expose-Headers": "X-Total-Count, X-Total-Pages, X-Page, X-Size, Location",
 };
+
+class HttpError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly errorTitle: string,
+    message: string,
+    public readonly fieldErrors?: Record<string, string>,
+  ) {
+    super(message);
+  }
+}
 
 function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -42,6 +53,10 @@ function errorResponse(status: number, error: string, message: string, fieldErro
     payload.fieldErrors = fieldErrors;
   }
   return jsonResponse(payload, status);
+}
+
+function phoneToAuthEmail(phone: string): string {
+  return `${phone}@patients.bookmydoc.local`;
 }
 
 function toDoctorSummary(row: Record<string, unknown>) {
@@ -111,6 +126,41 @@ function buildSlots(
   return Array.from(slotMap.values()).sort((a, b) => a.appointmentTime.localeCompare(b.appointmentTime));
 }
 
+async function requireAuthenticatedPatient(
+  req: Request,
+  supabase: SupabaseClient,
+): Promise<{ id: number; name: string; phone: string }> {
+  const authHeader = req.headers.get("Authorization") ?? "";
+  if (!authHeader.startsWith("Bearer ")) {
+    throw new HttpError(401, "Unauthorized", "Please sign in to access appointments");
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    throw new HttpError(401, "Unauthorized", "Please sign in to access appointments");
+  }
+
+  const { data: userData, error: authErr } = await supabase.auth.getUser(token);
+  if (authErr || !userData?.user) {
+    throw new HttpError(401, "Unauthorized", "Invalid or expired session. Please sign in again.");
+  }
+
+  const { data: patient, error: patErr } = await supabase
+    .from("patients")
+    .select("id, name, phone")
+    .eq("auth_user_id", userData.user.id)
+    .maybeSingle();
+  if (patErr) throw patErr;
+  if (!patient) {
+    throw new HttpError(401, "Unauthorized", "Patient profile not found for this session");
+  }
+
+  return {
+    id: Number(patient.id),
+    name: String(patient.name),
+    phone: String(patient.phone),
+  };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -118,7 +168,12 @@ Deno.serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? serviceKey;
+
   const supabase = createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const authClient = createClient(supabaseUrl, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
@@ -128,6 +183,124 @@ Deno.serve(async (req: Request) => {
   try {
     if (req.method === "GET" && (path === "/" || path === "/health" || path === "/actuator/health")) {
       return jsonResponse({ status: "UP" });
+    }
+
+    if (req.method === "POST" && path === "/auth/register") {
+      let body: Record<string, unknown>;
+      try {
+        body = await req.json();
+      } catch {
+        return errorResponse(400, "Bad Request", "Invalid JSON request body");
+      }
+
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+      const password = typeof body.password === "string" ? body.password : "";
+
+      const fieldErrors: Record<string, string> = {};
+      if (name.length < 2 || name.length > 120) fieldErrors.name = "Name must be between 2 and 120 characters";
+      if (!/^\d{10}$/.test(phone)) fieldErrors.phone = "Phone must be exactly 10 digits";
+      if (password.length < 6 || password.length > 128) fieldErrors.password = "Password must be 6 to 128 characters";
+      if (Object.keys(fieldErrors).length > 0) {
+        return errorResponse(400, "Bad Request", Object.values(fieldErrors).join("; "), fieldErrors);
+      }
+
+      const { data: existingPatient, error: checkErr } = await supabase
+        .from("patients")
+        .select("id")
+        .eq("phone", phone)
+        .maybeSingle();
+      if (checkErr) throw checkErr;
+      if (existingPatient) {
+        return errorResponse(409, "Conflict", "An account with this phone number already exists. Please sign in.");
+      }
+
+      const authEmail = phoneToAuthEmail(phone);
+      const { data: createdAuth, error: createAuthErr } = await supabase.auth.admin.createUser({
+        email: authEmail,
+        password,
+        email_confirm: true,
+        user_metadata: { name, phone },
+      });
+      if (createAuthErr || !createdAuth?.user) {
+        const msg = createAuthErr?.message ?? "Could not create account";
+        if (msg.toLowerCase().includes("already")) {
+          return errorResponse(409, "Conflict", "An account with this phone number already exists. Please sign in.");
+        }
+        throw createAuthErr ?? new Error(msg);
+      }
+
+      const { data: insertedPatient, error: insertPatErr } = await supabase
+        .from("patients")
+        .insert({ name, phone, auth_user_id: createdAuth.user.id })
+        .select("id, name, phone")
+        .single();
+      if (insertPatErr) {
+        await supabase.auth.admin.deleteUser(createdAuth.user.id);
+        throw insertPatErr;
+      }
+
+      const { data: signInData, error: signInErr } = await authClient.auth.signInWithPassword({
+        email: authEmail,
+        password,
+      });
+      if (signInErr || !signInData.session) {
+        throw signInErr ?? new Error("Account created but login failed");
+      }
+
+      return jsonResponse(
+        {
+          token: signInData.session.access_token,
+          patient: {
+            id: Number(insertedPatient.id),
+            name: insertedPatient.name,
+            phone: insertedPatient.phone,
+          },
+        },
+        201,
+      );
+    }
+
+    if (req.method === "POST" && path === "/auth/login") {
+      let body: Record<string, unknown>;
+      try {
+        body = await req.json();
+      } catch {
+        return errorResponse(400, "Bad Request", "Invalid JSON request body");
+      }
+
+      const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+      const password = typeof body.password === "string" ? body.password : "";
+      if (!/^\d{10}$/.test(phone) || !password) {
+        return errorResponse(400, "Bad Request", "Valid 10-digit phone and password are required");
+      }
+
+      const { data: signInData, error: signInErr } = await authClient.auth.signInWithPassword({
+        email: phoneToAuthEmail(phone),
+        password,
+      });
+      if (signInErr || !signInData?.session || !signInData.user) {
+        return errorResponse(401, "Unauthorized", "Invalid phone number or password");
+      }
+
+      const { data: patient, error: patErr } = await supabase
+        .from("patients")
+        .select("id, name, phone")
+        .eq("auth_user_id", signInData.user.id)
+        .maybeSingle();
+      if (patErr) throw patErr;
+      if (!patient) {
+        return errorResponse(401, "Unauthorized", "Invalid phone number or password");
+      }
+
+      return jsonResponse({
+        token: signInData.session.access_token,
+        patient: {
+          id: Number(patient.id),
+          name: patient.name,
+          phone: patient.phone,
+        },
+      });
     }
 
     if (req.method === "GET" && path === "/doctors/stats") {
@@ -286,6 +459,8 @@ Deno.serve(async (req: Request) => {
     }
 
     if (req.method === "POST" && path === "/appointments") {
+      const authPatient = await requireAuthenticatedPatient(req, supabase);
+
       let body: Record<string, unknown>;
       try {
         body = await req.json();
@@ -293,19 +468,17 @@ Deno.serve(async (req: Request) => {
         return errorResponse(400, "Bad Request", "Invalid JSON request body");
       }
 
+      if (body.patientId != null && Number(body.patientId) !== authPatient.id) {
+        return errorResponse(403, "Forbidden", "Cannot book an appointment on behalf of another patient");
+      }
+
       const doctorId = Number(body.doctorId);
-      const patientId = body.patientId != null ? Number(body.patientId) : null;
-      const patientName = typeof body.patientName === "string" ? body.patientName.trim() : null;
-      const patientPhone = typeof body.patientPhone === "string" ? body.patientPhone.trim() : null;
       const appointmentTime = typeof body.appointmentTime === "string" ? body.appointmentTime.trim() : "";
       const reason = typeof body.reason === "string" ? body.reason.trim() : null;
 
       const fieldErrors: Record<string, string> = {};
       if (!Number.isInteger(doctorId) || doctorId <= 0) fieldErrors.doctorId = "doctorId is required";
       if (!appointmentTime) fieldErrors.appointmentTime = "appointmentTime is required";
-      if (patientPhone && !/^\d{10}$/.test(patientPhone)) {
-        fieldErrors.patientPhone = "patientPhone must be exactly 10 digits";
-      }
       if (reason && reason.length > 500) {
         fieldErrors.reason = "reason must be at most 500 characters";
       }
@@ -315,9 +488,9 @@ Deno.serve(async (req: Request) => {
 
       const { data, error } = await supabase.rpc("book_appointment_atomic", {
         p_doctor_id: doctorId,
-        p_patient_id: patientId,
-        p_patient_name: patientName,
-        p_patient_phone: patientPhone,
+        p_patient_id: authPatient.id,
+        p_patient_name: authPatient.name,
+        p_patient_phone: authPatient.phone,
         p_appointment_time: appointmentTime,
         p_reason: reason,
       });
@@ -340,41 +513,21 @@ Deno.serve(async (req: Request) => {
     }
 
     if (req.method === "GET" && path === "/appointments") {
+      const authPatient = await requireAuthenticatedPatient(req, supabase);
+
       const patientIdParam = url.searchParams.get("patientId");
-      const phoneParam = url.searchParams.get("phone")?.trim() ?? "";
-
-      if (!patientIdParam && !phoneParam) {
-        return errorResponse(400, "Bad Request", "Either patientId or phone query parameter is required");
+      const phoneParam = url.searchParams.get("phone")?.trim();
+      if (patientIdParam != null && Number(patientIdParam) !== authPatient.id) {
+        return errorResponse(403, "Forbidden", "You can only view your own appointments");
       }
-
-      let targetPatientId: number | null = null;
-      if (patientIdParam) {
-        const pid = Number(patientIdParam);
-        if (!Number.isInteger(pid) || pid <= 0) {
-          return errorResponse(400, "Bad Request", "patientId must be a positive integer");
-        }
-        const { data: p, error: pErr } = await supabase.from("patients").select("id").eq("id", pid).maybeSingle();
-        if (pErr) throw pErr;
-        if (!p) {
-          return errorResponse(404, "Not Found", `Patient not found with id: ${pid}`);
-        }
-        targetPatientId = pid;
-      } else {
-        if (!/^\d{10}$/.test(phoneParam)) {
-          return errorResponse(400, "Bad Request", "phone must be exactly 10 digits");
-        }
-        const { data: p, error: pErr } = await supabase.from("patients").select("id").eq("phone", phoneParam).maybeSingle();
-        if (pErr) throw pErr;
-        if (!p) {
-          return jsonResponse([]);
-        }
-        targetPatientId = Number(p.id);
+      if (phoneParam != null && phoneParam !== authPatient.phone) {
+        return errorResponse(403, "Forbidden", "You can only view your own appointments");
       }
 
       const { data: rows, error } = await supabase
         .from("appointments")
         .select("id, appointment_time, status, reason, created_at, doctors(id, name, specialty, consultation_fee), patients(id, name, phone)")
-        .eq("patient_id", targetPatientId)
+        .eq("patient_id", authPatient.id)
         .order("appointment_time", { ascending: false });
       if (error) throw error;
 
@@ -401,15 +554,20 @@ Deno.serve(async (req: Request) => {
 
     const delMatch = path.match(/^\/appointments\/(\d+)$/);
     if (req.method === "DELETE" && delMatch) {
+      const authPatient = await requireAuthenticatedPatient(req, supabase);
       const appointmentId = Number(delMatch[1]);
+
       const { data: existing, error: fetchErr } = await supabase
         .from("appointments")
-        .select("id")
+        .select("id, patient_id")
         .eq("id", appointmentId)
         .maybeSingle();
       if (fetchErr) throw fetchErr;
       if (!existing) {
         return errorResponse(404, "Not Found", `Appointment not found with id: ${appointmentId}`);
+      }
+      if (Number(existing.patient_id) !== authPatient.id) {
+        return errorResponse(403, "Forbidden", "You can only cancel your own appointments");
       }
 
       const { data: updated, error: updErr } = await supabase
@@ -440,6 +598,9 @@ Deno.serve(async (req: Request) => {
 
     return errorResponse(404, "Not Found", "Endpoint not found");
   } catch (err) {
+    if (err instanceof HttpError) {
+      return errorResponse(err.status, err.errorTitle, err.message, err.fieldErrors);
+    }
     console.error("Unhandled edge function error:", err);
     return errorResponse(500, "Internal Server Error", "An unexpected error occurred");
   }

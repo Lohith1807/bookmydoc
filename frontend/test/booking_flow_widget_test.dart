@@ -1,5 +1,6 @@
 import 'package:bookmydoc_app/main.dart';
 import 'package:bookmydoc_app/models/appointment.dart';
+import 'package:bookmydoc_app/models/auth_session.dart';
 import 'package:bookmydoc_app/models/doctor.dart';
 import 'package:bookmydoc_app/models/time_slot.dart';
 import 'package:bookmydoc_app/services/api_client.dart';
@@ -8,6 +9,29 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _FlowFakeApi implements BookMyDocApi {
   final List<Appointment> _appointments = [];
+
+  @override
+  Future<AuthSession> register({
+    required String name,
+    required String phone,
+    required String password,
+  }) async {
+    return AuthSession(
+      token: 'token-1',
+      patient: PatientUser(id: 1, name: name, phone: phone),
+    );
+  }
+
+  @override
+  Future<AuthSession> login({
+    required String phone,
+    required String password,
+  }) async {
+    return AuthSession(
+      token: 'token-1',
+      patient: PatientUser(id: 1, name: 'Aarav Sharma', phone: phone),
+    );
+  }
 
   @override
   Future<List<Doctor>> fetchDoctors({String? specialty}) async {
@@ -96,9 +120,8 @@ class _FlowFakeApi implements BookMyDocApi {
 
   @override
   Future<Appointment> bookAppointment({
+    required String token,
     required int doctorId,
-    required String patientName,
-    required String patientPhone,
     required String appointmentTime,
     String? reason,
   }) async {
@@ -109,8 +132,8 @@ class _FlowFakeApi implements BookMyDocApi {
       doctorSpecialty: 'Cardiology',
       fee: 800,
       patientId: 1,
-      patientName: patientName,
-      patientPhone: patientPhone,
+      patientName: 'Aarav Sharma',
+      patientPhone: '9876543210',
       appointmentTime: appointmentTime,
       status: 'BOOKED',
       reason: reason,
@@ -120,12 +143,15 @@ class _FlowFakeApi implements BookMyDocApi {
   }
 
   @override
-  Future<List<Appointment>> fetchAppointmentsByPhone(String phone) async {
-    return _appointments.where((a) => a.patientPhone == phone).toList();
+  Future<List<Appointment>> fetchMyAppointments(String token) async {
+    return List.unmodifiable(_appointments);
   }
 
   @override
-  Future<Appointment> cancelAppointment(int appointmentId) async {
+  Future<Appointment> cancelAppointment({
+    required String token,
+    required int appointmentId,
+  }) async {
     final existing = _appointments.firstWhere((a) => a.id == appointmentId);
     return Appointment(
       id: existing.id,
@@ -144,7 +170,7 @@ class _FlowFakeApi implements BookMyDocApi {
 }
 
 void main() {
-  testWidgets('Full booking flow validates form and marks booked slot',
+  testWidgets('Slot tap prompts patient sign-in then books and marks slot booked',
       (tester) async {
     final api = _FlowFakeApi();
     await tester.pumpWidget(BookMyDocApp(api: api));
@@ -159,25 +185,23 @@ void main() {
     await tester.tap(find.text('10:00'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Confirm Appointment'), findsOneWidget);
+    expect(find.text('Patient Sign In'), findsOneWidget);
 
-    // Submit empty form to verify validation errors
-    await tester.ensureVisible(find.text('Confirm Booking'));
-    await tester.tap(find.text('Confirm Booking'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Patient name is required'), findsOneWidget);
-    expect(find.text('Phone number is required'), findsOneWidget);
-
-    // Enter valid patient details
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Patient Name *'),
-      'Aarav Sharma',
-    );
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Phone Number *'),
       '9876543210',
     );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Password *'),
+      'secret123',
+    );
+    await tester.ensureVisible(find.text('Sign In'));
+    await tester.tap(find.text('Sign In'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm Appointment'), findsOneWidget);
+    expect(find.text('Aarav Sharma (9876543210)'), findsOneWidget);
+
     await tester.ensureVisible(find.text('Confirm Booking'));
     await tester.tap(find.text('Confirm Booking'));
     await tester.pumpAndSettle();

@@ -3,6 +3,7 @@ package com.bookmydoc.api.service;
 import com.bookmydoc.api.dto.AppointmentResponse;
 import com.bookmydoc.api.dto.CreateAppointmentRequest;
 import com.bookmydoc.api.exception.BadRequestException;
+import com.bookmydoc.api.exception.ForbiddenException;
 import com.bookmydoc.api.exception.ResourceNotFoundException;
 import com.bookmydoc.api.exception.SlotConflictException;
 import com.bookmydoc.api.model.Appointment;
@@ -12,6 +13,7 @@ import com.bookmydoc.api.model.Patient;
 import com.bookmydoc.api.repository.AppointmentRepository;
 import com.bookmydoc.api.repository.DoctorRepository;
 import com.bookmydoc.api.repository.PatientRepository;
+import com.bookmydoc.api.security.AuthenticatedPatient;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -39,8 +41,12 @@ public class AppointmentService {
     }
 
     @Transactional
-    public AppointmentResponse bookAppointment(CreateAppointmentRequest request) {
-        validatePatientIdentifier(request);
+    public AppointmentResponse bookAppointment(
+            CreateAppointmentRequest request,
+            AuthenticatedPatient currentPatient) {
+        if (request.patientId() != null && !request.patientId().equals(currentPatient.id())) {
+            throw new ForbiddenException("Cannot book an appointment on behalf of another patient");
+        }
 
         LocalDateTime now = LocalDateTime.now(clock);
         if (!request.appointmentTime().isAfter(now)) {
@@ -52,7 +58,8 @@ public class AppointmentService {
         Doctor doctor = doctorRepository.findByIdForUpdate(request.doctorId())
                 .orElseThrow(() -> new ResourceNotFoundException("Doctor not found with id: " + request.doctorId()));
 
-        Patient patient = resolvePatient(request);
+        Patient patient = patientRepository.findById(currentPatient.id())
+                .orElseThrow(() -> new ResourceNotFoundException("Patient not found with id: " + currentPatient.id()));
 
         boolean alreadyBooked = appointmentRepository.existsByDoctorIdAndAppointmentTimeAndStatus(
                 doctor.getId(),
@@ -76,67 +83,33 @@ public class AppointmentService {
     }
 
     @Transactional(readOnly = true)
-    public List<AppointmentResponse> getAppointments(Long patientId, String phone) {
-        if (patientId == null && (phone == null || phone.isBlank())) {
-            throw new BadRequestException("Either patientId or phone query parameter is required");
+    public List<AppointmentResponse> getAppointments(
+            Long patientId,
+            String phone,
+            AuthenticatedPatient currentPatient) {
+        if (patientId != null && !patientId.equals(currentPatient.id())) {
+            throw new ForbiddenException("You can only view your own appointments");
+        }
+        if (phone != null && !phone.isBlank() && !phone.trim().equals(currentPatient.phone())) {
+            throw new ForbiddenException("You can only view your own appointments");
         }
 
-        if (patientId != null) {
-            if (!patientRepository.existsById(patientId)) {
-                throw new ResourceNotFoundException("Patient not found with id: " + patientId);
-            }
-            return appointmentRepository.findByPatientIdOrderByAppointmentTimeDesc(patientId)
-                    .stream()
-                    .map(this::toResponse)
-                    .toList();
-        }
-
-        String normalizedPhone = phone.trim();
-        if (!normalizedPhone.matches("^\\d{10}$")) {
-            throw new BadRequestException("phone must be exactly 10 digits");
-        }
-        return appointmentRepository.findByPatientPhoneOrderByAppointmentTimeDesc(normalizedPhone)
+        return appointmentRepository.findByPatientIdOrderByAppointmentTimeDesc(currentPatient.id())
                 .stream()
                 .map(this::toResponse)
                 .toList();
     }
 
     @Transactional
-    public AppointmentResponse cancelAppointment(Long appointmentId) {
+    public AppointmentResponse cancelAppointment(Long appointmentId, AuthenticatedPatient currentPatient) {
         Appointment appointment = appointmentRepository.findWithDetailsById(appointmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Appointment not found with id: " + appointmentId));
+        if (!appointment.getPatient().getId().equals(currentPatient.id())) {
+            throw new ForbiddenException("You can only cancel your own appointments");
+        }
         appointment.cancel();
         Appointment saved = appointmentRepository.save(appointment);
         return toResponse(saved);
-    }
-
-    private void validatePatientIdentifier(CreateAppointmentRequest request) {
-        if (request.patientId() != null) {
-            return;
-        }
-        boolean hasName = request.patientName() != null && !request.patientName().isBlank();
-        boolean hasPhone = request.patientPhone() != null && !request.patientPhone().isBlank();
-        if (!hasName || !hasPhone) {
-            throw new BadRequestException("Provide either patientId or both patientName and patientPhone");
-        }
-    }
-
-    private Patient resolvePatient(CreateAppointmentRequest request) {
-        if (request.patientId() != null) {
-            return patientRepository.findById(request.patientId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Patient not found with id: " + request.patientId()));
-        }
-
-        String trimmedName = request.patientName().trim();
-        String trimmedPhone = request.patientPhone().trim();
-        return patientRepository.findByPhone(trimmedPhone)
-                .map(existing -> {
-                    if (!existing.getName().equals(trimmedName)) {
-                        existing.setName(trimmedName);
-                    }
-                    return existing;
-                })
-                .orElseGet(() -> patientRepository.save(new Patient(trimmedName, trimmedPhone, null)));
     }
 
     private AppointmentResponse toResponse(Appointment appointment) {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'providers/appointment_provider.dart';
+import 'providers/auth_provider.dart';
 import 'providers/doctor_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/doctor_list_screen.dart';
@@ -23,6 +24,9 @@ class BookMyDocApp extends StatelessWidget {
       providers: [
         Provider<BookMyDocApi>.value(value: api),
         ChangeNotifierProvider<ThemeProvider>(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider<AuthProvider>(
+          create: (_) => AuthProvider(api: api),
+        ),
         ChangeNotifierProvider<DoctorProvider>(
           create: (_) => DoctorProvider(api: api),
         ),

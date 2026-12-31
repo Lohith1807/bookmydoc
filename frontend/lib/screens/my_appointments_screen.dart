@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/appointment.dart';
 import '../providers/appointment_provider.dart';
+import '../providers/auth_provider.dart';
+import '../widgets/auth_bottom_sheet.dart';
 import '../widgets/state_views.dart';
 
 class MyAppointmentsScreen extends StatefulWidget {
@@ -14,34 +15,44 @@ class MyAppointmentsScreen extends StatefulWidget {
 }
 
 class _MyAppointmentsScreenState extends State<MyAppointmentsScreen> {
-  final _phoneController = TextEditingController();
-  final _formKey = GlobalKey<FormState>();
-
   @override
   void initState() {
     super.initState();
-    final lastPhone = context.read<AppointmentProvider>().lastPhone;
-    if (lastPhone != null) {
-      _phoneController.text = lastPhone;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _loadIfAuthenticated();
+      }
+    });
+  }
+
+  Future<void> _loadIfAuthenticated() async {
+    final token = context.read<AuthProvider>().token;
+    if (token != null) {
+      await context.read<AppointmentProvider>().fetchMyAppointments(token);
     }
   }
 
-  @override
-  void dispose() {
-    _phoneController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _lookupByPhone() async {
-    if (!(_formKey.currentState?.validate() ?? false)) {
-      return;
+  Future<void> _openSignIn() async {
+    final signedIn = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const AuthBottomSheet(
+        subtitle: 'Sign in to view and manage only your own appointments.',
+      ),
+    );
+    if (signedIn == true && mounted) {
+      await _loadIfAuthenticated();
     }
-    await context.read<AppointmentProvider>().fetchByPhone(_phoneController.text);
   }
 
   Future<void> _cancelAppointment(Appointment appointment) async {
+    final token = context.read<AuthProvider>().token;
+    if (token == null) return;
     try {
-      await context.read<AppointmentProvider>().cancel(appointment.id);
+      await context
+          .read<AppointmentProvider>()
+          .cancel(token: token, appointmentId: appointment.id);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Appointment cancelled and slot freed.')),
@@ -54,64 +65,71 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen> {
     }
   }
 
+  void _logout() {
+    context.read<AuthProvider>().logout();
+    context.read<AppointmentProvider>().clearSession();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
     final provider = context.watch<AppointmentProvider>();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('My Appointments')),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Form(
-              key: _formKey,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _phoneController,
-                      keyboardType: TextInputType.phone,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(10),
-                      ],
-                      decoration: const InputDecoration(
-                        labelText: 'Look up by 10-digit phone',
-                        hintText: 'e.g. 9876543210',
-                        prefixIcon: Icon(Icons.phone_outlined),
-                      ),
-                      validator: (val) {
-                        final cleaned = val?.trim() ?? '';
-                        if (!RegExp(r'^\d{10}$').hasMatch(cleaned)) {
-                          return 'Enter 10 digits';
-                        }
-                        return null;
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: FilledButton(
-                      onPressed: provider.isLoadingHistory ? null : _lookupByPhone,
-                      child: const Text('Load'),
-                    ),
-                  ),
-                ],
-              ),
+      appBar: AppBar(
+        title: const Text('My Appointments'),
+        actions: [
+          if (auth.isAuthenticated) ...[
+            IconButton(
+              tooltip: 'Refresh',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: _loadIfAuthenticated,
             ),
-          ),
-          Expanded(
-            child: _AppointmentsBody(
-              provider: provider,
-              onRetry: _lookupByPhone,
-              onCancel: _cancelAppointment,
+            IconButton(
+              tooltip: 'Sign Out',
+              icon: const Icon(Icons.logout_rounded),
+              onPressed: _logout,
             ),
-          ),
+          ],
         ],
       ),
+      body: auth.isAuthenticated
+          ? Column(
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  color: Theme.of(context).colorScheme.primaryContainer.withAlpha(100),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.verified_user_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Signed in as ${auth.currentPatient!.name} (${auth.currentPatient!.phone})',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: _AppointmentsBody(
+                    provider: provider,
+                    onRetry: _loadIfAuthenticated,
+                    onCancel: _cancelAppointment,
+                  ),
+                ),
+              ],
+            )
+          : EmptyStateView(
+              icon: Icons.lock_outline_rounded,
+              title: 'Sign in required',
+              subtitle:
+                  'For your privacy, appointments are visible only to the signed-in patient.',
+              actionLabel: 'Sign In / Create Account',
+              onAction: _openSignIn,
+            ),
     );
   }
 }
@@ -130,7 +148,7 @@ class _AppointmentsBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (provider.isLoadingHistory) {
-      return const LoadingStateView(message: 'Loading appointments...');
+      return const LoadingStateView(message: 'Loading your appointments...');
     }
     if (provider.historyError != null) {
       return ErrorStateView(
@@ -142,8 +160,7 @@ class _AppointmentsBody extends StatelessWidget {
       return const EmptyStateView(
         icon: Icons.event_available_rounded,
         title: 'No appointments yet',
-        subtitle:
-            'Book a slot with a doctor or enter your 10-digit phone number above.',
+        subtitle: 'Select a doctor and tap an available time slot to book.',
       );
     }
 
@@ -182,7 +199,6 @@ class _AppointmentsBody extends StatelessWidget {
                 Text('${item.doctorSpecialty} • ₹${item.fee.toStringAsFixed(0)}'),
                 const SizedBox(height: 6),
                 Text('${item.datePart} at ${item.timePart}'),
-                Text('Patient: ${item.patientName} (${item.patientPhone})'),
                 if (item.reason != null && item.reason!.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text('Reason: ${item.reason}'),

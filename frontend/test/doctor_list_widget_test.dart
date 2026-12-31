@@ -1,5 +1,6 @@
 import 'package:bookmydoc_app/main.dart';
 import 'package:bookmydoc_app/models/appointment.dart';
+import 'package:bookmydoc_app/models/auth_session.dart';
 import 'package:bookmydoc_app/models/doctor.dart';
 import 'package:bookmydoc_app/models/time_slot.dart';
 import 'package:bookmydoc_app/services/api_client.dart';
@@ -8,6 +9,29 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _FakeBookMyDocApi implements BookMyDocApi {
   bool shouldFail = false;
+
+  @override
+  Future<AuthSession> register({
+    required String name,
+    required String phone,
+    required String password,
+  }) async {
+    return AuthSession(
+      token: 'fake-token',
+      patient: PatientUser(id: 1, name: name, phone: phone),
+    );
+  }
+
+  @override
+  Future<AuthSession> login({
+    required String phone,
+    required String password,
+  }) async {
+    return AuthSession(
+      token: 'fake-token',
+      patient: PatientUser(id: 1, name: 'Aarav Sharma', phone: phone),
+    );
+  }
 
   @override
   Future<List<Doctor>> fetchDoctors({String? specialty}) async {
@@ -56,9 +80,8 @@ class _FakeBookMyDocApi implements BookMyDocApi {
 
   @override
   Future<Appointment> bookAppointment({
+    required String token,
     required int doctorId,
-    required String patientName,
-    required String patientPhone,
     required String appointmentTime,
     String? reason,
   }) async {
@@ -69,8 +92,8 @@ class _FakeBookMyDocApi implements BookMyDocApi {
       doctorSpecialty: 'Cardiology',
       fee: 800,
       patientId: 1,
-      patientName: patientName,
-      patientPhone: patientPhone,
+      patientName: 'Aarav Sharma',
+      patientPhone: '9876543210',
       appointmentTime: appointmentTime,
       status: 'BOOKED',
       reason: reason,
@@ -78,10 +101,13 @@ class _FakeBookMyDocApi implements BookMyDocApi {
   }
 
   @override
-  Future<List<Appointment>> fetchAppointmentsByPhone(String phone) async => [];
+  Future<List<Appointment>> fetchMyAppointments(String token) async => [];
 
   @override
-  Future<Appointment> cancelAppointment(int appointmentId) async {
+  Future<Appointment> cancelAppointment({
+    required String token,
+    required int appointmentId,
+  }) async {
     throw UnimplementedError();
   }
 }

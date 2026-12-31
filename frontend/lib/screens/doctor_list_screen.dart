@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/doctor.dart';
+import '../providers/appointment_provider.dart';
+import '../providers/auth_provider.dart';
 import '../providers/doctor_provider.dart';
 import '../providers/theme_provider.dart';
+import '../widgets/auth_bottom_sheet.dart';
 import '../widgets/doctor_card.dart';
 import '../widgets/state_views.dart';
 import 'doctor_detail_screen.dart';
@@ -47,11 +50,38 @@ class _DoctorListScreenState extends State<DoctorListScreen> {
   Widget build(BuildContext context) {
     final themeProvider = context.watch<ThemeProvider>();
     final doctorProvider = context.watch<DoctorProvider>();
+    final authProvider = context.watch<AuthProvider>();
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('BookMyDOC'),
         actions: [
+          IconButton(
+            tooltip: authProvider.isAuthenticated
+                ? 'Signed in as ${authProvider.currentPatient!.name} (Tap to Sign Out)'
+                : 'Patient Sign In',
+            icon: Icon(
+              authProvider.isAuthenticated
+                  ? Icons.account_circle_rounded
+                  : Icons.login_rounded,
+            ),
+            onPressed: () async {
+              if (authProvider.isAuthenticated) {
+                authProvider.logout();
+                context.read<AppointmentProvider>().clearSession();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Signed out')),
+                );
+              } else {
+                await showModalBottomSheet<bool>(
+                  context: context,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  builder: (_) => const AuthBottomSheet(),
+                );
+              }
+            },
+          ),
           IconButton(
             tooltip: 'My Appointments',
             icon: const Icon(Icons.event_note_rounded),
