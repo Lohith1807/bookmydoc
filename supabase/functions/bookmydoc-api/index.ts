@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
 const DAILY_SLOTS = ["10:00", "10:30", "14:00", "14:30"];
 const HORIZON_DAYS = 3;
+const RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 const SORT_COLUMNS: Record<string, string> = {
   id: "id",
@@ -57,6 +58,33 @@ function errorResponse(status: number, error: string, message: string, fieldErro
 
 function phoneToAuthEmail(phone: string): string {
   return `${phone}@patients.bookmydoc.local`;
+}
+
+function generateRecoveryCode(): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += RECOVERY_ALPHABET[bytes[i] % RECOVERY_ALPHABET.length];
+  }
+  return out;
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const encoded = new TextEncoder().encode(value.trim().toUpperCase());
+  const digest = await crypto.subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 function toDoctorSummary(row: Record<string, unknown>) {
@@ -129,7 +157,7 @@ function buildSlots(
 async function requireAuthenticatedPatient(
   req: Request,
   supabase: SupabaseClient,
-): Promise<{ id: number; name: string; phone: string }> {
+): Promise<{ id: number; name: string; phone: string; authUserId: string }> {
   const authHeader = req.headers.get("Authorization") ?? "";
   if (!authHeader.startsWith("Bearer ")) {
     throw new HttpError(401, "Unauthorized", "Please sign in to access appointments");
@@ -146,7 +174,7 @@ async function requireAuthenticatedPatient(
 
   const { data: patient, error: patErr } = await supabase
     .from("patients")
-    .select("id, name, phone")
+    .select("id, name, phone, auth_user_id")
     .eq("auth_user_id", userData.user.id)
     .maybeSingle();
   if (patErr) throw patErr;
@@ -158,6 +186,7 @@ async function requireAuthenticatedPatient(
     id: Number(patient.id),
     name: String(patient.name),
     phone: String(patient.phone),
+    authUserId: String(patient.auth_user_id),
   };
 }
 
@@ -215,7 +244,10 @@ Deno.serve(async (req: Request) => {
         return errorResponse(409, "Conflict", "An account with this phone number already exists. Please sign in.");
       }
 
+      const recoveryCode = generateRecoveryCode();
+      const recoveryCodeHash = await sha256Hex(recoveryCode);
       const authEmail = phoneToAuthEmail(phone);
+
       const { data: createdAuth, error: createAuthErr } = await supabase.auth.admin.createUser({
         email: authEmail,
         password,
@@ -232,7 +264,7 @@ Deno.serve(async (req: Request) => {
 
       const { data: insertedPatient, error: insertPatErr } = await supabase
         .from("patients")
-        .insert({ name, phone, auth_user_id: createdAuth.user.id })
+        .insert({ name, phone, auth_user_id: createdAuth.user.id, recovery_code_hash: recoveryCodeHash })
         .select("id, name, phone")
         .single();
       if (insertPatErr) {
@@ -256,6 +288,7 @@ Deno.serve(async (req: Request) => {
             name: insertedPatient.name,
             phone: insertedPatient.phone,
           },
+          recoveryCode,
         },
         201,
       );
@@ -301,6 +334,107 @@ Deno.serve(async (req: Request) => {
           phone: patient.phone,
         },
       });
+    }
+
+    if (req.method === "POST" && path === "/auth/forgot-password") {
+      let body: Record<string, unknown>;
+      try {
+        body = await req.json();
+      } catch {
+        return errorResponse(400, "Bad Request", "Invalid JSON request body");
+      }
+
+      const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+      const recoveryCode = typeof body.recoveryCode === "string" ? body.recoveryCode.trim().toUpperCase() : "";
+      const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
+
+      if (!/^\d{10}$/.test(phone)) {
+        return errorResponse(400, "Bad Request", "phone must be exactly 10 digits");
+      }
+      if (!recoveryCode) {
+        return errorResponse(400, "Bad Request", "Recovery code is required");
+      }
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        return errorResponse(400, "Bad Request", "New password must be 6 to 128 characters");
+      }
+
+      const { data: patient, error: patErr } = await supabase
+        .from("patients")
+        .select("id, name, phone, auth_user_id, recovery_code_hash")
+        .eq("phone", phone)
+        .maybeSingle();
+      if (patErr) throw patErr;
+      if (!patient || !patient.recovery_code_hash) {
+        return errorResponse(401, "Unauthorized", "Invalid phone number or recovery code");
+      }
+
+      const providedHash = await sha256Hex(recoveryCode);
+      if (!constantTimeEquals(providedHash, String(patient.recovery_code_hash))) {
+        return errorResponse(401, "Unauthorized", "Invalid phone number or recovery code");
+      }
+
+      let authUserId = patient.auth_user_id as string | null;
+      if (!authUserId) {
+        const { data: createdAuth, error: createErr } = await supabase.auth.admin.createUser({
+          email: phoneToAuthEmail(phone),
+          password: newPassword,
+          email_confirm: true,
+          user_metadata: { name: patient.name, phone },
+        });
+        if (createErr || !createdAuth?.user) {
+          throw createErr ?? new Error("Failed to provision auth user");
+        }
+        authUserId = createdAuth.user.id;
+      } else {
+        const { error: updAuthErr } = await supabase.auth.admin.updateUserById(authUserId, {
+          password: newPassword,
+        });
+        if (updAuthErr) throw updAuthErr;
+      }
+
+      const nextRecoveryCode = generateRecoveryCode();
+      const nextRecoveryHash = await sha256Hex(nextRecoveryCode);
+      const { error: updPatErr } = await supabase
+        .from("patients")
+        .update({ auth_user_id: authUserId, recovery_code_hash: nextRecoveryHash })
+        .eq("id", patient.id);
+      if (updPatErr) throw updPatErr;
+
+      return jsonResponse({
+        message: "Password updated successfully. Please save your new recovery code.",
+        recoveryCode: nextRecoveryCode,
+      });
+    }
+
+    if (req.method === "POST" && path === "/auth/change-password") {
+      const authPatient = await requireAuthenticatedPatient(req, supabase);
+      let body: Record<string, unknown>;
+      try {
+        body = await req.json();
+      } catch {
+        return errorResponse(400, "Bad Request", "Invalid JSON request body");
+      }
+
+      const currentPassword = typeof body.currentPassword === "string" ? body.currentPassword : "";
+      const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
+      if (!currentPassword || newPassword.length < 6 || newPassword.length > 128) {
+        return errorResponse(400, "Bad Request", "Current password and new password (6-128 chars) are required");
+      }
+
+      const { error: verifyErr } = await authClient.auth.signInWithPassword({
+        email: phoneToAuthEmail(authPatient.phone),
+        password: currentPassword,
+      });
+      if (verifyErr) {
+        return errorResponse(401, "Unauthorized", "Current password is incorrect");
+      }
+
+      const { error: updErr } = await supabase.auth.admin.updateUserById(authPatient.authUserId, {
+        password: newPassword,
+      });
+      if (updErr) throw updErr;
+
+      return jsonResponse({ message: "Password updated successfully" });
     }
 
     if (req.method === "GET" && path === "/doctors/stats") {

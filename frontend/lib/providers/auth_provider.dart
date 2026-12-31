@@ -31,7 +31,7 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> register({
+  Future<String?> register({
     required String name,
     required String phone,
     required String password,
@@ -43,6 +43,48 @@ class AuthProvider extends ChangeNotifier {
         name: name,
         phone: phone,
         password: password,
+      );
+      return _session?.recoveryCode;
+    } finally {
+      _isBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String> forgotPassword({
+    required String phone,
+    required String recoveryCode,
+    required String newPassword,
+  }) async {
+    _isBusy = true;
+    notifyListeners();
+    try {
+      return await _api.forgotPassword(
+        phone: phone,
+        recoveryCode: recoveryCode,
+        newPassword: newPassword,
+      );
+    } finally {
+      _isBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final activeToken = token;
+    if (activeToken == null) {
+      throw const ApiException('Please sign in again.');
+    }
+    _isBusy = true;
+    notifyListeners();
+    try {
+      await _api.changePassword(
+        token: activeToken,
+        currentPassword: currentPassword,
+        newPassword: newPassword,
       );
     } finally {
       _isBusy = false;

@@ -34,6 +34,21 @@ class _FakeBookMyDocApi implements BookMyDocApi {
   }
 
   @override
+  Future<String> forgotPassword({
+    required String phone,
+    required String recoveryCode,
+    required String newPassword,
+  }) async =>
+      'NEWCODE1';
+
+  @override
+  Future<void> changePassword({
+    required String token,
+    required String currentPassword,
+    required String newPassword,
+  }) async {}
+
+  @override
   Future<List<Doctor>> fetchDoctors({String? specialty}) async {
     if (shouldFail) {
       throw const ApiException('Simulated network failure');

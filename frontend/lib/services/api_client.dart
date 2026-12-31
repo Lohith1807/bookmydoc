@@ -28,6 +28,16 @@ abstract class BookMyDocApi {
     required String phone,
     required String password,
   });
+  Future<String> forgotPassword({
+    required String phone,
+    required String recoveryCode,
+    required String newPassword,
+  });
+  Future<void> changePassword({
+    required String token,
+    required String currentPassword,
+    required String newPassword,
+  });
   Future<List<Doctor>> fetchDoctors({String? specialty});
   Future<Doctor> fetchDoctorDetail(int doctorId);
   Future<Appointment> bookAppointment({
@@ -101,6 +111,47 @@ class HttpBookMyDocApi implements BookMyDocApi {
       ),
     );
     return AuthSession.fromJson(_decodeJsonMap(response));
+  }
+
+  @override
+  Future<String> forgotPassword({
+    required String phone,
+    required String recoveryCode,
+    required String newPassword,
+  }) async {
+    final uri = Uri.parse('$_baseUrl/auth/forgot-password');
+    final response = await _send(
+      () => _client.post(
+        uri,
+        headers: _headers(),
+        body: jsonEncode({
+          'phone': phone.trim(),
+          'recoveryCode': recoveryCode.trim(),
+          'newPassword': newPassword,
+        }),
+      ),
+    );
+    final map = _decodeJsonMap(response);
+    return (map['recoveryCode'] as String?) ?? '';
+  }
+
+  @override
+  Future<void> changePassword({
+    required String token,
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final uri = Uri.parse('$_baseUrl/auth/change-password');
+    await _send(
+      () => _client.post(
+        uri,
+        headers: _headers(token),
+        body: jsonEncode({
+          'currentPassword': currentPassword,
+          'newPassword': newPassword,
+        }),
+      ),
+    );
   }
 
   @override

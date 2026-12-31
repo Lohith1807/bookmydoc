@@ -22,15 +22,18 @@ class AuthSession {
   const AuthSession({
     required this.token,
     required this.patient,
+    this.recoveryCode,
   });
 
   final String token;
   final PatientUser patient;
+  final String? recoveryCode;
 
   factory AuthSession.fromJson(Map<String, dynamic> json) {
     return AuthSession(
       token: json['token'] as String,
       patient: PatientUser.fromJson(json['patient'] as Map<String, dynamic>),
+      recoveryCode: json['recoveryCode'] as String?,
     );
   }
 }

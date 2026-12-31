@@ -70,6 +70,114 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen> {
     context.read<AppointmentProvider>().clearSession();
   }
 
+  Future<void> _openChangePasswordDialog() async {
+    final currentCtrl = TextEditingController();
+    final nextCtrl = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        bool saving = false;
+        String? error;
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Change Password'),
+              content: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: currentCtrl,
+                      obscureText: true,
+                      enabled: !saving,
+                      decoration: const InputDecoration(
+                        labelText: 'Current Password',
+                      ),
+                      validator: (v) =>
+                          (v == null || v.isEmpty) ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: nextCtrl,
+                      obscureText: true,
+                      enabled: !saving,
+                      decoration: const InputDecoration(
+                        labelText: 'New Password',
+                        hintText: 'At least 6 characters',
+                      ),
+                      validator: (v) => (v == null || v.length < 6)
+                          ? 'At least 6 characters'
+                          : null,
+                    ),
+                    if (error != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(dialogContext, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          if (!(formKey.currentState?.validate() ?? false)) return;
+                          setDialogState(() {
+                            saving = true;
+                            error = null;
+                          });
+                          try {
+                            await context.read<AuthProvider>().changePassword(
+                                  currentPassword: currentCtrl.text,
+                                  newPassword: nextCtrl.text,
+                                );
+                            if (dialogContext.mounted) {
+                              Navigator.pop(dialogContext, true);
+                            }
+                          } catch (e) {
+                            setDialogState(() {
+                              saving = false;
+                              error = e.toString();
+                            });
+                          }
+                        },
+                  child: saving
+                      ? const SizedBox(
+                          height: 16,
+                          width: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Update'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    currentCtrl.dispose();
+    nextCtrl.dispose();
+
+    if (updated == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Password updated successfully.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -80,6 +188,11 @@ class _MyAppointmentsScreenState extends State<MyAppointmentsScreen> {
         title: const Text('My Appointments'),
         actions: [
           if (auth.isAuthenticated) ...[
+            IconButton(
+              tooltip: 'Change Password',
+              icon: const Icon(Icons.password_rounded),
+              onPressed: _openChangePasswordDialog,
+            ),
             IconButton(
               tooltip: 'Refresh',
               icon: const Icon(Icons.refresh_rounded),

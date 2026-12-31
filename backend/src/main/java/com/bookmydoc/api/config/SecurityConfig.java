@@ -63,7 +63,8 @@ public class SecurityConfig {
                 }))
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(HttpMethod.GET, "/doctors", "/doctors/**").permitAll();
-                    auth.requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/auth/register", "/auth/login", "/auth/forgot-password").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/auth/change-password").authenticated();
                     auth.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/info").permitAll();
                     auth.requestMatchers("/appointments", "/appointments/**").authenticated();
                     if (swaggerEnabled) {

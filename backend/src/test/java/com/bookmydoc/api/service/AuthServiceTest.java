@@ -6,12 +6,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 import com.bookmydoc.api.dto.AuthResponse;
+import com.bookmydoc.api.dto.ChangePasswordRequest;
+import com.bookmydoc.api.dto.ForgotPasswordRequest;
 import com.bookmydoc.api.dto.LoginRequest;
 import com.bookmydoc.api.dto.RegisterRequest;
 import com.bookmydoc.api.exception.SlotConflictException;
 import com.bookmydoc.api.exception.UnauthorizedException;
 import com.bookmydoc.api.model.Patient;
 import com.bookmydoc.api.repository.PatientRepository;
+import com.bookmydoc.api.security.AuthenticatedPatient;
 import com.bookmydoc.api.security.JwtService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -49,7 +52,7 @@ class AuthServiceTest {
     }
 
     @Test
-    @DisplayName("Should register new patient, hash password, and return verifiable JWT")
+    @DisplayName("Should register new patient, hash password, and return JWT + recovery code")
     void shouldRegisterAndIssueJwt() {
         when(patientRepository.findByPhone("9123456789")).thenReturn(Optional.empty());
         when(patientRepository.save(any(Patient.class))).thenAnswer(inv -> {
@@ -62,6 +65,7 @@ class AuthServiceTest {
 
         assertThat(response.patient().id()).isEqualTo(55L);
         assertThat(response.patient().phone()).isEqualTo("9123456789");
+        assertThat(response.recoveryCode()).hasSize(8);
         var verified = jwtService.verifyToken(response.token());
         assertThat(verified).isPresent();
         assertThat(verified.get().id()).isEqualTo(55L);
@@ -91,5 +95,40 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.login(new LoginRequest("9123456789", "wrongpass")))
                 .isInstanceOf(UnauthorizedException.class);
+    }
+
+    @Test
+    @DisplayName("Should reset password with valid recovery code and rotate code")
+    void shouldResetPasswordWithRecoveryCode() {
+        Patient existing = new Patient("Maya Rao", "9123456789", null);
+        existing.setId(55L);
+        existing.setPasswordHash(passwordEncoder.encode("oldpass123"));
+        existing.setRecoveryCodeHash(passwordEncoder.encode("ABCD1234"));
+        when(patientRepository.findByPhone("9123456789")).thenReturn(Optional.of(existing));
+        when(patientRepository.save(existing)).thenReturn(existing);
+
+        var res = authService.forgotPassword(new ForgotPasswordRequest("9123456789", "abcd1234", "newpass123"));
+
+        assertThat(res.recoveryCode()).isNotEqualTo("ABCD1234").hasSize(8);
+        assertThat(passwordEncoder.matches("newpass123", existing.getPasswordHash())).isTrue();
+
+        assertThatThrownBy(() -> authService.forgotPassword(
+                new ForgotPasswordRequest("9123456789", "WRONGCOD", "hacked123")))
+                .isInstanceOf(UnauthorizedException.class);
+    }
+
+    @Test
+    @DisplayName("Should change password when authenticated user supplies correct current password")
+    void shouldChangePasswordForAuthenticatedPatient() {
+        Patient existing = new Patient("Maya Rao", "9123456789", null);
+        existing.setId(55L);
+        existing.setPasswordHash(passwordEncoder.encode("oldpass123"));
+        when(patientRepository.findById(55L)).thenReturn(Optional.of(existing));
+        when(patientRepository.save(existing)).thenReturn(existing);
+
+        var principal = new AuthenticatedPatient(55L, "Maya Rao", "9123456789");
+        authService.changePassword(new ChangePasswordRequest("oldpass123", "betterPass9"), principal);
+
+        assertThat(passwordEncoder.matches("betterPass9", existing.getPasswordHash())).isTrue();
     }
 }

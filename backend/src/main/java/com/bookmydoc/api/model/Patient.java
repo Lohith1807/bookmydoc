@@ -31,6 +31,9 @@ public class Patient {
     @Column(name = "password_hash", length = 255)
     private String passwordHash;
 
+    @Column(name = "recovery_code_hash", length = 255)
+    private String recoveryCodeHash;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -72,6 +75,14 @@ public class Patient {
 
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    public String getRecoveryCodeHash() {
+        return recoveryCodeHash;
+    }
+
+    public void setRecoveryCodeHash(String recoveryCodeHash) {
+        this.recoveryCodeHash = recoveryCodeHash;
     }
 
     public Instant getCreatedAt() {
