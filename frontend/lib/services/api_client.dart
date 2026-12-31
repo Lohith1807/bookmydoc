@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -124,12 +123,8 @@ class HttpBookMyDocApi implements BookMyDocApi {
       rethrow;
     } on TimeoutException {
       throw const ApiException('Request timed out. Check your server connection.');
-    } on SocketException {
-      throw const ApiException(
-        'Cannot reach BookMyDOC API. Ensure the Spring Boot server is running.',
-      );
     } on http.ClientException catch (e) {
-      throw ApiException('Network error: ${e.message}');
+      throw ApiException('Cannot reach BookMyDOC API: ${e.message}');
     }
   }
 

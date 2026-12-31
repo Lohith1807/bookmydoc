@@ -1,6 +1,10 @@
 # BookMyDOC — Full-Stack Doctor Discovery & Appointment Booking
 
-Full-stack implementation combining the **Java Spring Boot + PostgreSQL** backend API (`backend/`) and the **Flutter** mobile/web frontend (`frontend/`).
+Full-stack implementation combining a **Java Spring Boot + PostgreSQL** backend (`backend/`), a **Supabase PostgreSQL + Edge Function** cloud backend (`supabase/`), and a **Flutter** mobile/web frontend (`frontend/`).
+
+### Live Deployment
+- **Frontend (Vercel)**: `https://bookmydoc-lohith-reddy-s-projects.vercel.app`
+- **Backend API & PostgreSQL (Supabase)**: `https://zlcorfduydyfgawjfxyr.supabase.co/functions/v1/bookmydoc-api`
 
 ---
 
