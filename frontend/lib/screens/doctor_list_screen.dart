@@ -28,7 +28,10 @@ class _DoctorListScreenState extends State<DoctorListScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        context.read<DoctorProvider>().loadDoctors();
+        final provider = context.read<DoctorProvider>();
+        if (provider.state != LoadState.loaded) {
+          provider.loadDoctors();
+        }
       }
     });
   }

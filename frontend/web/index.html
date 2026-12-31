@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="BookMyDOC — Browse specialists and book conflict-free appointment slots.">
+  <meta name="theme-color" content="#0D7C7B">
+  <title>BookMyDOC</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background-color: #F6F8FA;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #splash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background-color: #F6F8FA;
+      z-index: 9999;
+      transition: opacity 0.25s ease-out;
+    }
+    .splash-badge {
+      width: 84px;
+      height: 84px;
+      border-radius: 50%;
+      background: #CCE8E7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    .splash-cross {
+      position: relative;
+      width: 34px;
+      height: 34px;
+    }
+    .splash-cross::before,
+    .splash-cross::after {
+      content: "";
+      position: absolute;
+      background: #0D7C7B;
+      border-radius: 4px;
+    }
+    .splash-cross::before {
+      top: 12px;
+      left: 0;
+      width: 34px;
+      height: 10px;
+    }
+    .splash-cross::after {
+      left: 12px;
+      top: 0;
+      width: 10px;
+      height: 34px;
+    }
+    .splash-title {
+      margin-top: 20px;
+      font-size: 24px;
+      font-weight: 800;
+      color: #0D7C7B;
+      letter-spacing: -0.3px;
+    }
+    .splash-sub {
+      margin-top: 6px;
+      font-size: 14px;
+      color: #57606A;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(0.96); }
+      50% { transform: scale(1.04); }
+    }
+  </style>
+</head>
+<body>
+  <div id="splash" aria-label="Loading BookMyDOC">
+    <div class="splash-badge">
+      <div class="splash-cross"></div>
+    </div>
+    <div class="splash-title">BookMyDOC</div>
+    <div class="splash-sub">Preparing specialists...</div>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var splash = document.getElementById('splash');
+      if (splash) {
+        splash.style.opacity = '0';
+        setTimeout(function () { splash.remove(); }, 250);
+      }
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

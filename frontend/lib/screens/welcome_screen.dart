@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../providers/doctor_provider.dart';
 import '../utils/page_transitions.dart';
 import 'doctor_list_screen.dart';
 
@@ -48,6 +50,15 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     _pulseScale = Tween<double>(begin: 0.96, end: 1.04).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        final provider = context.read<DoctorProvider>();
+        if (provider.doctors.isEmpty) {
+          provider.loadDoctors();
+        }
+      }
+    });
   }
 
   @override
