@@ -171,7 +171,7 @@ class _FormContent extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: scheme.primaryContainer.withValues(alpha: 0.45),
+              color: scheme.primaryContainer.withAlpha(115),
               borderRadius: BorderRadius.circular(12),
             ),
             child: Column(

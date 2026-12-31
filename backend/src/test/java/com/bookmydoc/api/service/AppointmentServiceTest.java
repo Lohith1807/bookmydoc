@@ -24,6 +24,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @ExtendWith(MockitoExtension.class)
 class AppointmentServiceTest {
@@ -168,5 +170,52 @@ class AppointmentServiceTest {
         AppointmentResponse response = service.cancelAppointment(7L);
 
         assertThat(response.status()).isEqualTo(AppointmentStatus.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("Should map DataIntegrityViolationException on save to SlotConflictException")
+    void shouldMapConstraintViolationToConflict() {
+        LocalDateTime slotTime = LocalDateTime.of(2027, 1, 5, 10, 30);
+        var request = new CreateAppointmentRequest(1L, 1L, null, null, slotTime, null);
+
+        when(doctorRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(doctor));
+        when(patientRepository.findById(1L)).thenReturn(Optional.of(patient));
+        when(appointmentRepository.existsByDoctorIdAndAppointmentTimeAndStatus(1L, slotTime, AppointmentStatus.BOOKED))
+                .thenReturn(false);
+        when(appointmentRepository.saveAndFlush(any(Appointment.class)))
+                .thenThrow(new DataIntegrityViolationException("uq_appointments_active_slot"));
+
+        assertThatThrownBy(() -> service.bookAppointment(request))
+                .isInstanceOf(SlotConflictException.class);
+    }
+
+    @Test
+    @DisplayName("Should reject getAppointments when neither patientId nor phone is supplied")
+    void shouldRejectMissingPatientLookupParams() {
+        assertThatThrownBy(() -> service.getAppointments(null, null))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("patientId or phone");
+    }
+
+    @Test
+    @DisplayName("Should reject getAppointments when phone is not 10 digits")
+    void shouldRejectMalformedPhoneLookup() {
+        assertThatThrownBy(() -> service.getAppointments(null, "123"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("10 digits");
+    }
+
+    @Test
+    @DisplayName("Should return appointments for an existing patientId")
+    void shouldListAppointmentsForPatient() {
+        Appointment existing = new Appointment(doctor, patient, LocalDateTime.of(2027, 1, 5, 10, 30), "Checkup");
+        existing.setId(7L);
+        when(patientRepository.existsById(1L)).thenReturn(true);
+        when(appointmentRepository.findByPatientIdOrderByAppointmentTimeDesc(1L)).thenReturn(List.of(existing));
+
+        List<AppointmentResponse> result = service.getAppointments(1L, null);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).doctorName()).isEqualTo("Dr. Ananya Reddy");
     }
 }

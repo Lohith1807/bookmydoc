@@ -1,0 +1,4 @@
+spring:
+  datasource:
+    username: test_override_by_service_connection
+    password: test_override_by_service_connection

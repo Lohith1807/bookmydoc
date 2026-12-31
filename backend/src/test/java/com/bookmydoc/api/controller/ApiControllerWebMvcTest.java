@@ -12,7 +12,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.bookmydoc.api.config.ClockConfig;
 import com.bookmydoc.api.config.SecurityConfig;
 import com.bookmydoc.api.dto.AppointmentResponse;
+import com.bookmydoc.api.dto.DoctorAppointmentStatsResponse;
+import com.bookmydoc.api.dto.DoctorAvailabilityResponse;
 import com.bookmydoc.api.dto.DoctorSummaryResponse;
+import com.bookmydoc.api.dto.TimeSlotResponse;
+import com.bookmydoc.api.exception.BadRequestException;
 import com.bookmydoc.api.exception.ResourceNotFoundException;
 import com.bookmydoc.api.exception.SlotConflictException;
 import com.bookmydoc.api.model.AppointmentStatus;
@@ -20,6 +24,7 @@ import com.bookmydoc.api.service.AppointmentService;
 import com.bookmydoc.api.service.DoctorService;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -152,5 +157,59 @@ class ApiControllerWebMvcTest {
         mockMvc.perform(delete("/appointments/10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
+    }
+
+    @Test
+    @DisplayName("GET /doctors/{id}/availability returns free slots for date")
+    void shouldReturnDoctorAvailability() throws Exception {
+        var slot = new TimeSlotResponse("2027-01-05", "10:00", LocalDateTime.of(2027, 1, 5, 10, 0), false);
+        when(doctorService.getDoctorAvailability(1L, LocalDate.of(2027, 1, 5)))
+                .thenReturn(new DoctorAvailabilityResponse(1L, LocalDate.of(2027, 1, 5), List.of(slot)));
+
+        mockMvc.perform(get("/doctors/1/availability").param("date", "2027-01-05"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.doctorId").value(1))
+                .andExpect(jsonPath("$.slots[0].booked").value(false));
+    }
+
+    @Test
+    @DisplayName("GET /doctors/stats returns appointment leaderboard")
+    void shouldReturnDoctorStats() throws Exception {
+        when(doctorService.getAppointmentCountsPerDoctor())
+                .thenReturn(List.of(new DoctorAppointmentStatsResponse(4L, "Dr. Suresh Kumar", "Orthopedics", 12L)));
+
+        mockMvc.perform(get("/doctors/stats"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].bookedAppointments").value(12));
+    }
+
+    @Test
+    @DisplayName("GET /doctors/0 returns 400 validation error")
+    void shouldReturn400ForNonPositiveDoctorId() throws Exception {
+        mockMvc.perform(get("/doctors/0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    @DisplayName("POST /appointments returns 400 on malformed JSON payload")
+    void shouldReturn400OnMalformedJson() throws Exception {
+        mockMvc.perform(post("/appointments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{invalid-json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
+
+    @Test
+    @DisplayName("GET /appointments returns 400 when service rejects missing parameters")
+    void shouldReturn400WhenAppointmentQueryMissing() throws Exception {
+        when(appointmentService.getAppointments(null, null))
+                .thenThrow(new BadRequestException("Either patientId or phone query parameter is required"));
+
+        mockMvc.perform(get("/appointments"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Either patientId or phone query parameter is required"));
     }
 }

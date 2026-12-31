@@ -172,7 +172,7 @@ class _DoctorListBody extends StatelessWidget {
                     crossAxisCount: columns,
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
-                    mainAxisExtent: 132,
+                    mainAxisExtent: 148,
                   ),
                   itemCount: provider.doctors.length,
                   itemBuilder: (context, index) {
