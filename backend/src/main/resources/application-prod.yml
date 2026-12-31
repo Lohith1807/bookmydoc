@@ -1,0 +1,3 @@
+app:
+  swagger:
+    enabled: ${SWAGGER_ENABLED:false}
