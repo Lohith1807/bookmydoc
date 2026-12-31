@@ -209,14 +209,23 @@ class _SlotsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 260),
+      child: _buildSlots(context),
+    );
+  }
+
+  Widget _buildSlots(BuildContext context) {
     switch (provider.state) {
       case LoadState.loading:
         return const Padding(
+          key: ValueKey('slots-loading'),
           padding: EdgeInsets.symmetric(vertical: 40),
           child: LoadingStateView(message: 'Loading schedule...'),
         );
       case LoadState.error:
         return Padding(
+          key: const ValueKey('slots-error'),
           padding: const EdgeInsets.symmetric(vertical: 24),
           child: ErrorStateView(
             message: provider.errorMessage ?? 'Could not load slots.',
@@ -225,6 +234,7 @@ class _SlotsSection extends StatelessWidget {
         );
       case LoadState.empty:
         return const Padding(
+          key: ValueKey('slots-empty'),
           padding: EdgeInsets.symmetric(vertical: 24),
           child: EmptyStateView(
             icon: Icons.event_busy_rounded,
@@ -235,6 +245,7 @@ class _SlotsSection extends StatelessWidget {
       case LoadState.loaded:
         final entries = provider.groupedSlots.entries.toList(growable: false);
         return Column(
+          key: const ValueKey('slots-loaded'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (!provider.hasAvailableSlot)

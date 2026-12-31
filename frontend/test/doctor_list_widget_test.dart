@@ -117,7 +117,7 @@ void main() {
       (tester) async {
     final fakeApi = _FakeBookMyDocApi()..shouldFail = true;
 
-    await tester.pumpWidget(BookMyDocApp(api: fakeApi));
+    await tester.pumpWidget(BookMyDocApp(api: fakeApi, showWelcome: false));
     await tester.pumpAndSettle();
 
     expect(find.text('Retry'), findsOneWidget);

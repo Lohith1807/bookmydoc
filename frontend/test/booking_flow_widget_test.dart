@@ -170,10 +170,19 @@ class _FlowFakeApi implements BookMyDocApi {
 }
 
 void main() {
-  testWidgets('Slot tap prompts patient sign-in then books and marks slot booked',
+  testWidgets('Welcome flow -> Get Started -> Book an Appointment -> Slot tap -> Login -> Confirm',
       (tester) async {
     final api = _FlowFakeApi();
     await tester.pumpWidget(BookMyDocApp(api: api));
+    await tester.pump(const Duration(milliseconds: 800));
+
+    expect(find.text('Get Started'), findsOneWidget);
+    await tester.tap(find.text('Get Started'));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('How BookMyDOC Works'), findsOneWidget);
+    expect(find.text('Book an Appointment'), findsOneWidget);
+    await tester.tap(find.text('Book an Appointment'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Dr. Ananya Reddy'));
@@ -218,7 +227,7 @@ void main() {
   testWidgets('DoctorDetailScreen handles empty and all-booked slots gracefully',
       (tester) async {
     final api = _FlowFakeApi();
-    await tester.pumpWidget(BookMyDocApp(api: api));
+    await tester.pumpWidget(BookMyDocApp(api: api, showWelcome: false));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Dr. Kiran Patel'));

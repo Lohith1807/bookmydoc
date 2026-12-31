@@ -6,6 +6,7 @@ import '../providers/appointment_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/doctor_provider.dart';
 import '../providers/theme_provider.dart';
+import '../utils/page_transitions.dart';
 import '../widgets/auth_bottom_sheet.dart';
 import '../widgets/doctor_card.dart';
 import '../widgets/state_views.dart';
@@ -40,9 +41,7 @@ class _DoctorListScreenState extends State<DoctorListScreen> {
 
   void _openDoctorDetail(Doctor doctor) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => DoctorDetailScreen(initialDoctor: doctor),
-      ),
+      smoothPageRoute<void>(DoctorDetailScreen(initialDoctor: doctor)),
     );
   }
 
@@ -87,9 +86,7 @@ class _DoctorListScreenState extends State<DoctorListScreen> {
             icon: const Icon(Icons.event_note_rounded),
             onPressed: () {
               Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const MyAppointmentsScreen(),
-                ),
+                smoothPageRoute<void>(const MyAppointmentsScreen()),
               );
             },
           ),
@@ -173,16 +170,28 @@ class _DoctorListBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 260),
+      child: _buildBody(context),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
     switch (provider.state) {
       case LoadState.loading:
-        return const LoadingStateView(message: 'Finding available doctors...');
+        return const LoadingStateView(
+          key: ValueKey('doctors-loading'),
+          message: 'Finding available doctors...',
+        );
       case LoadState.error:
         return ErrorStateView(
+          key: const ValueKey('doctors-error'),
           message: provider.errorMessage ?? 'Unable to load doctors.',
           onRetry: provider.loadDoctors,
         );
       case LoadState.empty:
         return EmptyStateView(
+          key: const ValueKey('doctors-empty'),
           icon: Icons.search_off_rounded,
           title: 'No matching doctors',
           subtitle: 'Try adjusting your search query or specialty filter.',
@@ -191,6 +200,7 @@ class _DoctorListBody extends StatelessWidget {
         );
       case LoadState.loaded:
         return RefreshIndicator(
+          key: const ValueKey('doctors-loaded'),
           onRefresh: provider.loadDoctors,
           child: LayoutBuilder(
             builder: (context, constraints) {
