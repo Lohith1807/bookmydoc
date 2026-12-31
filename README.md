@@ -3,7 +3,7 @@
 Full-stack implementation combining a **Java Spring Boot + PostgreSQL** backend (`backend/`), a **Supabase PostgreSQL + Edge Function** cloud backend (`supabase/`), and a **Flutter** mobile/web frontend (`frontend/`).
 
 ### Live Deployment
-- **Frontend (Vercel)**: `https://bookmydoc-lohith-reddy-s-projects.vercel.app`
+- **Frontend (Vercel)**: `https://bookmydoc-pi.vercel.app`
 - **Backend API & PostgreSQL (Supabase)**: `https://zlcorfduydyfgawjfxyr.supabase.co/functions/v1/bookmydoc-api`
 
 ---
